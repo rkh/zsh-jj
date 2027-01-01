@@ -16,14 +16,14 @@ plug "rkh/zsh-jj"
 Without a plugin manager, clone the repository, and source `zsh-jj.plugin.zsh` in your `.zshrc`:
 
 ```shell
-source /path/to/zsh-jujutsu/zsh-jj.plugin.zsh
+source /path/to/zsh-jj/zsh-jj.plugin.zsh
 ```
 
-If you only want JJ support, but not the prompt, add the functions directory to your `$fpath` and enable `jj` in your `.zshrc`:
+If you only want JJ support, but not the prompt, add the functions directory to your `$fpath` and add `jj` to the systems you have enabled in your `.zshrc`. Keep it before `git`: repositories can be both, and the first match wins.
 
 ```shell
-fpath+=/path/to/zsh-jujutsu/functions
-zstyle ':vcs_info:*' enable jj
+fpath+=/path/to/zsh-jj/functions
+zstyle ':vcs_info:*' enable jj git
 ```
 
 With `zstyle ':vcs_info:*' check-for-changes true` (set by the plugin), every prompt snapshots the working copy so file changes show up immediately; jj records each snapshot as an operation. Without it, the prompt reports the last snapshot taken by any jj command and never writes to the repository.
