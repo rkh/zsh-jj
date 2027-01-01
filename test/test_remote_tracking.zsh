@@ -61,4 +61,28 @@ repo=$(new_repo_with_remote) || exit 1
 test_case "bookmark name with glob characters is matched literally"
 assert_vcs_info "$repo" 'branch=a* ab* staged= unstaged= misc= rev=X action='
 
+# main is tracked on origin but not on fork. jj can't count ahead/behind for an
+# untracked remote bookmark, so it must be skipped.
+repo=$(new_repo_with_remote) || exit 1
+git init --bare "${repo}.fork" >/dev/null 2>&1
+(
+  cd "$repo" || exit 1
+  print a >! f.txt
+  jj commit -m c1 >/dev/null 2>&1
+  jj bookmark create main -r @- >/dev/null 2>&1
+  jj git push -b main >/dev/null 2>&1
+  git push "${repo}.fork" "$(jj log --no-graph -r main -T commit_id):refs/heads/main" >/dev/null 2>&1
+  jj git remote add fork "${repo}.fork" >/dev/null 2>&1
+  jj git fetch --remote fork >/dev/null 2>&1
+  jj bookmark untrack main --remote fork >/dev/null 2>&1
+  print b >! f.txt
+  jj commit -m c2 >/dev/null 2>&1
+  jj bookmark set main -r @- >/dev/null 2>&1
+)
+test_case "setup: main on fork is not tracked"
+assert_eq "$(cd "$repo" && jj bookmark list -a main -T 'if(remote && remote == "fork", tracked)')" "false"
+
+test_case "a remote bookmark that isn't tracked is ignored"
+assert_eq "$(vcs_info_result "$repo" 2>&1 | sed -E 's/rev=[^ ]+/rev=X/')" "branch=main* staged= unstaged= misc=⇡1 rev=X action="
+
 summary_and_exit
