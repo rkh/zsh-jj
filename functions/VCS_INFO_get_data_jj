@@ -1,6 +1,7 @@
 setopt localoptions NO_shwordsplit
 
 local base=${vcs_comm[basedir]}
+rrn=${base:t}
 local action branch staged unstaged revision misc
 local -a fields
 
@@ -16,16 +17,30 @@ jj_fields() {
 local -a snapshot=(--ignore-working-copy)
 zstyle -t ":vcs_info:${vcs}:${usercontext}:${rrn}" check-for-changes && snapshot=()
 
-jj_fields log $snapshot --no-graph -n 1 -r @ -T '
+local working_copy_template='
   change_id.shortest() ++ "\0" ++
   parents.map(|c| c.commit_id()).join(",") ++ "\0" ++
   if(empty, "", "true") ++ "\0" ++
   if(conflict, "true", "") ++ "\0" ++
   if(empty, "", self.diff().files().map(|f| f.status_char()).join(""))'
+jj_fields log $snapshot --no-graph -n 1 -r @ -T "$working_copy_template"
+
+# jj refuses to snapshot a stale workspace, but can still report its last state.
+local stale
+if [[ -z $fields[1] ]] && (( ! $#snapshot )); then
+  stale=true
+  jj_fields log --ignore-working-copy --no-graph -n 1 -r @ -T "$working_copy_template"
+fi
+if [[ -z $fields[1] ]]; then
+  unfunction jj_fields
+  return 1
+fi
+
 revision=$fields[1]
 local parent_ids=$fields[2]
 unstaged=$fields[3]
 [[ -n $fields[4] ]] && action='⚡'
+[[ -n $stale ]] && action=stale
 local diff_status=$fields[5]
 
 # Commit ids, not change ids: a divergent change id is ambiguous in a revset.
