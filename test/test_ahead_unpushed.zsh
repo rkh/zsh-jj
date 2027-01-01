@@ -3,11 +3,7 @@ setopt localoptions NO_shwordsplit
 source "${0:A:h}/lib.zsh"
 
 # Remote-tracking status (⇡ ahead / ⇣ behind) is only observable once a
-# bookmark has a remote counterpart. "Remote ahead" (⇣) is not covered here:
-# jj auto-fast-forwards tracked bookmarks on `jj git fetch` in the common
-# case, so that state is only reachable via genuine bookmark divergence,
-# which is too flaky to set up deterministically for a regression test.
-# It was verified manually during review instead.
+# bookmark has a remote counterpart. See test_remote_tracking.zsh for ⇣.
 
 repo=$(new_repo) || exit 1
 remote_dir="${repo}.git"
