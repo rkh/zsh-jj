@@ -17,19 +17,28 @@ jj_fields() {
 local -a snapshot=(--ignore-working-copy)
 zstyle -t ":vcs_info:${vcs}:${usercontext}:${rrn}" check-for-changes && snapshot=()
 
-local working_copy_template='
-  change_id.shortest() ++ "\0" ++
-  parents.map(|c| c.commit_id()).join(",") ++ "\0" ++
+# One row per commit, the working copy first: @, the nearest bookmarked
+# ancestors, and every commit after those. Without a bookmark the range is empty,
+# so the whole history is never listed.
+# Commit ids, not change ids: a divergent change id is ambiguous in a revset.
+local revset='@ | heads(::@ & bookmarks()) | heads(::@ & bookmarks())..(@ & heads(::@ & bookmarks())::)'
+local template='
+  if(current_working_copy,
+    change_id.shortest() ++ "\0" ++
+    parents.map(|c| if(c.root(), "root", c.commit_id())).join(",") ++ "\0" ++
+    if(conflict, "true", "") ++ "\0" ++
+    if(empty, "", self.diff().files().map(|f| f.status_char()).join("")) ++ "\0") ++
+  commit_id ++ "\0" ++
   if(empty, "", "true") ++ "\0" ++
-  if(conflict, "true", "") ++ "\0" ++
-  if(empty, "", self.diff().files().map(|f| f.status_char()).join(""))'
-jj_fields log $snapshot --no-graph -n 1 -r @ -T "$working_copy_template"
+  bookmarks.join(" ") ++ "\0" ++
+  if(local_bookmarks, local_bookmarks.first().name(), "") ++ "\0"'
+jj_fields log $snapshot --no-graph -r "$revset" -T "$template"
 
 # jj refuses to snapshot a stale workspace, but can still report its last state.
 local stale
 if [[ -z $fields[1] ]] && (( ! $#snapshot )); then
   stale=true
-  jj_fields log --ignore-working-copy --no-graph -n 1 -r @ -T "$working_copy_template"
+  jj_fields log --ignore-working-copy --no-graph -r "$revset" -T "$template"
 fi
 if [[ -z $fields[1] ]]; then
   unfunction jj_fields
@@ -38,25 +47,30 @@ fi
 
 revision=$fields[1]
 local parent_ids=$fields[2]
-unstaged=$fields[3]
-[[ -n $fields[4] ]] && action='⚡'
+[[ -n $fields[3] ]] && action='⚡'
 [[ -n $stale ]] && action=stale
-local diff_status=$fields[5]
+local diff_status=$fields[4]
+local working_copy_id=$fields[5]
+unstaged=$fields[6]
 
-# Commit ids, not change ids: a divergent change id is ambiguous in a revset.
-jj_fields log --ignore-working-copy --no-graph -n 1 \
-  -r 'coalesce(ancestors(present(@)) & bookmarks(), root())' -T '
-  commit_id ++ "\0" ++
-  current_working_copy ++ "\0" ++
-  root ++ "\0" ++
-  bookmarks.join(" ") ++ "\0" ++
-  if(local_bookmarks, local_bookmarks.first().name(), "")'
-local bookmark_id=$fields[1] is_working_copy=$fields[2] is_root=$fields[3]
-local bookmark_name=$fields[5]
-branch=$fields[4]
+local bookmark_id bookmark_name
+local -i row bookmark_rows=0 local_ahead=0
+for (( row = 5; row + 3 <= $#fields; row += 4 )); do
+  if [[ -n $fields[row+3] ]]; then
+    if (( ! bookmark_rows++ )); then
+      bookmark_id=$fields[row] branch=$fields[row+2] bookmark_name=$fields[row+3]
+    fi
+  elif [[ -n $fields[row+1] ]]; then
+    local_ahead+=1
+  fi
+done
 
-[[ $is_working_copy == false && $bookmark_id != $parent_ids ]] && staged=true
-[[ $is_root == true ]] && branch="root()"
+if [[ -z $bookmark_id ]]; then
+  branch="root()"
+  [[ $parent_ids != root ]] && staged=true
+elif [[ $bookmark_id != $working_copy_id && $bookmark_id != $parent_ids ]]; then
+  staged=true
+fi
 
 if [[ -n $diff_status ]]; then
   local changes='' kind count
@@ -67,11 +81,12 @@ if [[ -n $diff_status ]]; then
   [[ -n $changes ]] && misc="[${changes}]"
 fi
 
-if [[ $is_root == false && -n $bookmark_id ]]; then
-  local local_ahead
-  local_ahead=$(${vcs_comm[cmd]} log --ignore-working-copy \
-    -r "${bookmark_id}..@ ~ empty()" --count 2>/dev/null)
-  local_ahead=${local_ahead//[[:space:]]/}
+if [[ -n $bookmark_id ]]; then
+  # With several nearest bookmarks, the rows leave out the other bookmarks' commits.
+  if (( bookmark_rows > 1 )); then
+    local_ahead=$(${vcs_comm[cmd]} log --ignore-working-copy \
+      -r "${bookmark_id}..@ ~ empty()" --count 2>/dev/null)
+  fi
   (( local_ahead > 0 )) && misc+="${misc:+ }↑${local_ahead}"
 
   if [[ -n $bookmark_name ]]; then
